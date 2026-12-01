@@ -1660,38 +1660,47 @@ export const GLAB_QUIET_ENV = {
   GLAB_CHECK_UPDATE: "false",
 } as const;
 
+/**
+ * Runs a command and always settles at its timeout. glab can catch SIGTERM and
+ * stay alive while it waits on a locked keyring. execFile's timeout sends only
+ * SIGTERM, so such a child never exits and the call never settles. SIGKILL
+ * cannot be caught, so the timeout ends it.
+ */
+export function runBounded(
+  file: string,
+  args: string[],
+  timeoutMs: number,
+): Promise<{ stdout: string; stderr: string; error: Error | null }> {
+  return new Promise((resolve) => {
+    execFile(
+      file,
+      args,
+      {
+        timeout: timeoutMs,
+        killSignal: "SIGKILL",
+        maxBuffer: 16 * 1024 * 1024,
+        env: { ...process.env, ...GLAB_QUIET_ENV },
+      },
+      (error, stdout, stderr) => resolve({ stdout, stderr, error }),
+    );
+  });
+}
+
 function run(
   file: string,
   args: string[],
   timeoutMs = 30_000,
 ): Promise<{ stdout: string; stderr: string }> {
-  const { promise, resolve, reject } = Promise.withResolvers<{
-    stdout: string;
-    stderr: string;
-  }>();
-  execFile(
-    file,
-    args,
-    {
-      timeout: timeoutMs,
-      maxBuffer: 16 * 1024 * 1024,
-      env: { ...process.env, ...GLAB_QUIET_ENV },
-    },
-    (error, stdout, stderr) => {
-      if (error) {
-        reject(
-          new Error(
-            `${file} ${args.slice(0, 3).join(" ")} failed: ${
-              stderr.trim() || error.message
-            }`,
-          ),
-        );
-      } else {
-        resolve({ stdout, stderr });
-      }
-    },
-  );
-  return promise;
+  return runBounded(file, args, timeoutMs).then(({ stdout, stderr, error }) => {
+    if (error) {
+      throw new Error(
+        `${file} ${args.slice(0, 3).join(" ")} failed: ${
+          stderr.trim() || error.message
+        }`,
+      );
+    }
+    return { stdout, stderr };
+  });
 }
 
 /** "a, b ,c" → ["a","b","c"], lower-cased, empty entries dropped. */
@@ -1896,18 +1905,16 @@ export default async function plugin(bb: BbPluginApi) {
     const file = await resolveGlab();
     // `glab auth status` writes its report to stderr and exits non-zero when
     // any configured host fails, so read the text rather than the exit code.
-    const { promise, resolve } = Promise.withResolvers<string>();
-    execFile(
+    const { stdout, stderr, error } = await runBounded(
       file,
       ["auth", "status"],
-      {
-        timeout: 15_000,
-        maxBuffer: 1024 * 1024,
-        env: { ...process.env, ...GLAB_QUIET_ENV },
-      },
-      (_error, stdout, stderr) => resolve(`${stdout}\n${stderr}`),
+      15_000,
     );
-    const hosts = parseAuthenticatedHosts(await promise);
+    const hosts = parseAuthenticatedHosts(`${stdout}\n${stderr}`);
+    if (hosts.length === 0 && stdout === "" && stderr === "" && error !== null) {
+      glabAuthError = `GitLab CLI did not answer: ${error.message}`;
+      throw needsConfiguration(glabAuthError);
+    }
     if (hosts.length === 0) {
       glabAuthError = `GitLab CLI is not authenticated with any host. ${GLAB_HINT}`;
       throw needsConfiguration(glabAuthError);
@@ -2208,15 +2215,18 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
 
-  // Surface an unconfigured glab immediately instead of waiting for the
-  // service's first crash.
-  try {
-    await checkAuth();
-  } catch (error) {
-    bb.status.needsConfiguration(
-      error instanceof Error ? error.message : String(error),
-    );
-  }
+  // Not awaited: glab can take up to its deadline to answer, and bb allows a
+  // plugin's whole load 30 s. Until it answers, glabAuthError reads "checking glab…".
+  // An unconfigured glab still surfaces here, just a little later.
+  checkAuth().catch((error: unknown) => {
+    try {
+      bb.status.needsConfiguration(
+        error instanceof Error ? error.message : String(error),
+      );
+    } catch {
+      // The plugin was reloaded or disabled while glab was answering; nothing to report to.
+    }
+  });
 
   // ------------------------------------------------------------------
   // Issue/MR ↔ thread links (the pills in the UI).
