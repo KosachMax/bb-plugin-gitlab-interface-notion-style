@@ -188,6 +188,27 @@ export function matchesItemQuery(
   return true;
 }
 
+/**
+ * An open merge request that is waiting on this person: they were asked to
+ * review someone else's work. Drafts, closed and their own requests do not
+ * count. Assignees count only when the team uses that field for review.
+ */
+export function awaitsViewer(
+  item: QueryableItem,
+  viewer: string | null,
+  options: { assigneesReview?: boolean } = {},
+): boolean {
+  if (viewer === null || item.kind !== "mr") return false;
+  if (item.state !== "opened" || item.draft) return false;
+  const me = viewer.toLowerCase();
+  if (item.author.toLowerCase() === me) return false;
+  const involved = [
+    ...(item.reviewers ?? []),
+    ...(options.assigneesReview === true ? item.assignees : []),
+  ];
+  return involved.some((login) => login.toLowerCase() === me);
+}
+
 export const QUALIFIER_KEYS: { key: string; hint: string }[] = [
   { key: "is:", hint: "state — open, closed, merged, draft" },
   { key: "assignee:", hint: "assigned user, or @me" },

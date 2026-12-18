@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  awaitsViewer,
   matchesItemQuery,
   parseItemQuery,
   queryProject,
@@ -262,5 +263,29 @@ describe("review qualifier", () => {
   it("skips my own merge requests and ones I am not on", () => {
     expect(matchesItemQuery(mr({ author: "me", assignees: ["me"] }), q, "me", { assigneesReview: true })).toBe(false);
     expect(matchesItemQuery(mr({ reviewers: ["bob"] }), q, "me")).toBe(false);
+  });
+});
+
+describe("awaitsViewer", () => {
+  const mr = (o: Partial<QueryableItem> = {}): QueryableItem => ({
+    kind: "mr", project: "h/g/p", iid: 1, title: "t", state: "opened", draft: false,
+    author: "ann", labels: [], assignees: [], reviewers: ["me"], ...o,
+  });
+
+  it("is true only for an open request where I review someone else's work", () => {
+    expect(awaitsViewer(mr(), "me")).toBe(true);
+    expect(awaitsViewer(mr({ reviewers: ["Me"] }), "ME")).toBe(true);
+    expect(awaitsViewer(mr({ author: "me" }), "me")).toBe(false);
+    expect(awaitsViewer(mr({ draft: true }), "me")).toBe(false);
+    expect(awaitsViewer(mr({ state: "merged" }), "me")).toBe(false);
+    expect(awaitsViewer(mr({ reviewers: ["bob"] }), "me")).toBe(false);
+    expect(awaitsViewer(mr(), null)).toBe(false);
+    expect(awaitsViewer({ ...mr(), kind: "issue" }, "me")).toBe(false);
+  });
+
+  it("counts assignees only when that field is used for review", () => {
+    const assigned = mr({ reviewers: [], assignees: ["me"] });
+    expect(awaitsViewer(assigned, "me")).toBe(false);
+    expect(awaitsViewer(assigned, "me", { assigneesReview: true })).toBe(true);
   });
 });

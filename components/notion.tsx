@@ -501,6 +501,30 @@ export const PrimaryButton = React.forwardRef<
 ));
 PrimaryButton.displayName = "PrimaryButton";
 
+/**
+ * A destructive confirm. Solid when it is the row's one primary (merge that
+ * GitLab will refuse); `quiet` when Approve already took the blue slot.
+ * The red is the same pair the merge button has always used.
+ */
+export const DangerButton = React.forwardRef<
+  HTMLButtonElement,
+  React.ButtonHTMLAttributes<HTMLButtonElement> & { quiet?: boolean }
+>(({ className, type = "button", quiet = false, ...props }, ref) => (
+  <button
+    ref={ref}
+    type={type}
+    className={cn(
+      "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-40",
+      quiet
+        ? "bg-background text-[rgb(212,76,71)] shadow-[inset_0_0_0_1px_rgb(212,76,71)] hover:bg-red-500/10"
+        : "bg-[rgb(212,76,71)] text-white hover:bg-[rgb(190,62,58)]",
+      className,
+    )}
+    {...props}
+  />
+));
+DangerButton.displayName = "DangerButton";
+
 /** A view tab: pill-shaped, tinted when active. */
 export function ViewTab({
   icon,
@@ -654,7 +678,7 @@ export function UnderlineTab({
       className={cn(
         "relative inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 text-sm transition-colors after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 after:rounded-full",
         active
-          ? "font-semibold text-foreground after:bg-foreground"
+          ? "font-semibold text-foreground after:bg-blue-600 [.dark_&]:after:bg-blue-400"
           : "text-muted-foreground hover:text-foreground",
       )}
     >
@@ -824,8 +848,105 @@ export function Person({ username }: { username: string }) {
 export const DIALOG_SHELL =
   "max-w-md gap-0 overflow-hidden rounded-xl border-0 p-0 shadow-[rgba(15,15,15,0.05)_0_0_0_1px,rgba(15,15,15,0.1)_0_5px_10px,rgba(15,15,15,0.2)_0_15px_40px] [.dark_&]:shadow-[rgba(255,255,255,0.094)_0_0_0_1px,rgba(0,0,0,0.3)_0_5px_10px,rgba(0,0,0,0.4)_0_15px_40px]";
 export const DIALOG_HEAD = "flex-row items-start gap-3.5 space-y-0 px-6 pt-6 text-left";
-export const DIALOG_ICON =
-  "grid size-10 shrink-0 place-items-center rounded-lg bg-foreground/[0.07] text-xl leading-none";
+const DIALOG_ICON_TONE = {
+  neutral: "bg-foreground/[0.07]",
+  info: "bg-[rgba(35,131,226,0.14)]",
+  bad: "bg-red-500/[0.14]",
+} as const;
+
+/** Dialog mark. Tone follows the confirm button: blue with a primary, red when the merge is blocked. */
+export function DialogIcon({
+  tone = "neutral",
+  children,
+}: {
+  tone?: keyof typeof DIALOG_ICON_TONE;
+  children: React.ReactNode;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "grid size-10 shrink-0 place-items-center rounded-lg text-xl leading-none",
+        DIALOG_ICON_TONE[tone],
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+/**
+ * A dialog option. The box sits on the first line of text (16px in a 20px
+ * line), and a hint wraps under the label, not under the box.
+ */
+export function DialogCheck({
+  checked,
+  onChange,
+  label,
+  hint,
+}: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  label: string;
+  hint?: string;
+}) {
+  return (
+    <label className="grid cursor-pointer grid-cols-[16px_1fr] items-center gap-x-3 rounded-md px-3 py-2.5 text-sm transition-colors hover:bg-state-hover">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+        className="col-start-1 row-start-1 m-0 block size-4 accent-blue-600"
+      />
+      <span className="col-start-2 row-start-1 leading-5 text-foreground">{label}</span>
+      {hint !== undefined ? (
+        <span className="col-start-2 row-start-2 text-xs leading-4 text-muted-foreground">{hint}</span>
+      ) : null}
+    </label>
+  );
+}
+
+/** Readiness tile: paper when fine, the callout wash when it is waiting or blocked. */
+export function readinessSurface(tone: "ok" | "bad" | "wait" | "neutral"): string {
+  if (tone === "wait") return "rounded-[10px] bg-amber-500/[0.15] transition-colors hover:bg-amber-500/[0.22]";
+  if (tone === "bad") return "rounded-[10px] bg-red-500/[0.12] transition-colors hover:bg-red-500/[0.18]";
+  return cn(CARD, "transition-colors hover:bg-state-hover");
+}
+
+/** Same fill as `StatusPill`, for a readiness cell that is itself a status. */
+const PILL_FILL: Record<NotionColor, string> = {
+  default: "bg-stone-500/15 hover:bg-stone-500/25 [.dark_&]:bg-stone-400/25 [.dark_&]:hover:bg-stone-400/35",
+  gray: "bg-stone-500/20 hover:bg-stone-500/30 [.dark_&]:bg-stone-400/35 [.dark_&]:hover:bg-stone-400/45",
+  brown: "bg-amber-900/15 hover:bg-amber-900/25 [.dark_&]:bg-amber-700/45",
+  orange: "bg-orange-500/20 hover:bg-orange-500/30 [.dark_&]:bg-orange-400/40",
+  yellow: "bg-yellow-500/30 hover:bg-yellow-500/40 [.dark_&]:bg-yellow-400/45",
+  green: "bg-emerald-600/15 hover:bg-emerald-600/25 [.dark_&]:bg-emerald-400/35 [.dark_&]:hover:bg-emerald-400/45",
+  blue: "bg-blue-600/20 hover:bg-blue-600/30 [.dark_&]:bg-blue-400/40 [.dark_&]:hover:bg-blue-400/50",
+  purple: "bg-purple-600/15 hover:bg-purple-600/25 [.dark_&]:bg-purple-400/40 [.dark_&]:hover:bg-purple-400/50",
+  pink: "bg-pink-600/15 hover:bg-pink-600/25 [.dark_&]:bg-pink-400/40",
+  red: "bg-red-600/15 hover:bg-red-600/25 [.dark_&]:bg-red-400/40 [.dark_&]:hover:bg-red-400/50",
+};
+
+const PILL_ICON: Record<NotionColor, string> = {
+  default: "text-stone-500 [.dark_&]:text-stone-300",
+  gray: "text-stone-500 [.dark_&]:text-stone-300",
+  brown: "text-amber-800 [.dark_&]:text-amber-300",
+  orange: "text-orange-600 [.dark_&]:text-orange-300",
+  yellow: "text-yellow-700 [.dark_&]:text-yellow-300",
+  green: "text-emerald-600 [.dark_&]:text-emerald-400",
+  blue: "text-blue-600 [.dark_&]:text-blue-300",
+  purple: "text-purple-600 [.dark_&]:text-purple-300",
+  pink: "text-pink-600 [.dark_&]:text-pink-300",
+  red: "text-red-600 [.dark_&]:text-red-400",
+};
+
+export function pillSurface(color: NotionColor): string {
+  return cn("rounded-[10px] transition-colors", PILL_FILL[color]);
+}
+
+export function pillIcon(color: NotionColor): string {
+  return PILL_ICON[color];
+}
 export const DIALOG_TITLE = "text-[18px] font-semibold leading-snug tracking-normal text-foreground";
 export const DIALOG_LEAD = "mt-1 text-sm leading-relaxed text-muted-foreground";
 export const DIALOG_BODY = "flex flex-col gap-2.5 px-6 pt-5";

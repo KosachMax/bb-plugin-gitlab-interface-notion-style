@@ -74,11 +74,13 @@ import {
   Avatar,
   Callout,
   ChipButton,
+  DangerButton,
   DialogCallout,
+  DialogCheck,
+  DialogIcon,
   DIALOG_BODY,
   DIALOG_FOOTER,
   DIALOG_HEAD,
-  DIALOG_ICON,
   DIALOG_LEAD,
   DIALOG_LIST,
   DIALOG_SHELL,
@@ -101,6 +103,9 @@ import {
   ICONS,
   Person,
   PrimaryButton,
+  pillIcon,
+  pillSurface,
+  readinessSurface,
   PROPERTY_CONTROL_CLASS,
   PropertyRow,
   StatusPill,
@@ -136,6 +141,7 @@ import { FileDiff } from "@pierre/diffs/react";
 import { workflowStage } from "@/lib/workflow";
 import {
   MARKER,
+  awaitsViewer,
   matchesItemQuery,
   parseItemQuery,
   queryProject,
@@ -686,9 +692,9 @@ function useItemMutations() {
 // Shared bits, in Notion's vocabulary (see components/notion.tsx).
 // ---------------------------------------------------------------------------
 
-/** GitLab state → a Notion status color. Draft wins only while still open. */
+/** GitLab state → a Notion status color. Open is blue (in progress), not quiet. */
 function stateColor(state: string, draft = false): NotionColor {
-  if (state === "opened") return draft ? "default" : "green";
+  if (state === "opened") return draft ? "default" : "blue";
   if (state === "merged") return "purple";
   if (state === "locked") return "gray";
   return "red";
@@ -701,11 +707,7 @@ function stateLabel(state: string, draft = false): string {
 
 function StateStatus({ state, draft }: { state: string; draft?: boolean }) {
   return (
-    <StatusPill
-      color={stateColor(state, draft)}
-      // Open is the expected state; only the exceptions get a fill.
-      quiet={state === "opened" && !draft}
-    >
+    <StatusPill color={stateColor(state, draft)}>
       {stateLabel(state, draft)}
     </StatusPill>
   );
@@ -737,12 +739,7 @@ function pipelineColor(status: string): NotionColor {
 function PipelineStatus({ status }: { status: string }) {
   const label = status.length > 0 ? status.replace(/_/g, " ") : "unknown";
   return (
-    <StatusPill
-      color={pipelineColor(status)}
-      pulse={status === "running"}
-      // Passing is the expected state; a failure should be the loud one.
-      quiet={status === "success"}
-    >
+    <StatusPill color={pipelineColor(status)} pulse={status === "running"}>
       {label.charAt(0).toUpperCase() + label.slice(1)}
     </StatusPill>
   );
@@ -1017,7 +1014,7 @@ function PageTopBar({
               type="button"
               onClick={crumb.onClick}
               title={crumb.title}
-              className="min-w-0 truncate rounded-md px-1.5 py-0.5 text-foreground/80 transition-colors hover:bg-state-hover hover:text-foreground"
+              className="min-w-0 cursor-pointer truncate rounded-md border-0 bg-transparent px-1.5 py-0.5 text-foreground/80 transition-colors hover:bg-state-hover hover:text-foreground"
             >
               {crumb.label}
             </button>
@@ -1599,6 +1596,9 @@ const CELL = "h-9 border-r border-border/70 px-2 align-middle last:border-r-0";
 /** The title column stays put while the rest of a wide table scrolls. */
 const STICKY_CELL =
   "sticky left-0 z-[1] bg-background group-hover:bg-[color-mix(in_srgb,var(--background),var(--foreground)_4%)] group-focus-visible:bg-[color-mix(in_srgb,var(--background),var(--foreground)_4%)]";
+/** Open MR waiting on you: a blue bar on the name cell, same hue as the Open pill. */
+const AWAITING_BAR =
+  "before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:z-[2] before:w-[3px] before:bg-blue-600 [.dark_&]:before:bg-blue-400";
 
 function HeaderCell({
   icon,
@@ -1842,6 +1842,9 @@ function ItemRow({
   onOpen: () => void;
 }) {
   const { spawn, spawningKey } = useSpawn();
+  const viewer = useViewer();
+  const { assigneesReview } = useUiSettings();
+  const waiting = awaitsViewer(item, viewer, { assigneesReview });
   const busy = spawningKey === linkKey(item.kind, item.project, item.iid);
   return (
     <tr
@@ -1852,7 +1855,7 @@ function ItemRow({
         if (event.key === "Enter" && event.target === event.currentTarget) onOpen();
       }}
     >
-      <td className={cn(CELL, STICKY_CELL)}>
+      <td className={cn(CELL, STICKY_CELL, waiting && AWAITING_BAR)}>
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="min-w-0 truncate font-medium text-foreground" title={item.title}>
             {item.title}
@@ -2470,10 +2473,12 @@ function IssueDetailView({
   project,
   iid,
   onBack,
+  onProject,
 }: {
   project: string;
   iid: number;
   onBack: () => void;
+  onProject: () => void;
 }) {
   const rpc = useRpc<typeof gitlabRpcContract>();
   const links = useLinks();
@@ -2559,7 +2564,7 @@ function IssueDetailView({
       <PageTopBar
         crumbs={[
           { label: "Issues", onClick: onBack },
-          { label: shortProject(project), title: project },
+          { label: shortProject(project), title: project, onClick: onProject },
           { label: `#${iid}` },
         ]}
         actions={
@@ -2967,7 +2972,7 @@ function RunPipelineDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className={DIALOG_SHELL}>
         <DialogHeader className={DIALOG_HEAD}>
-          <span className={DIALOG_ICON} aria-hidden="true">▶️</span>
+          <DialogIcon>▶️</DialogIcon>
           <div className="min-w-0">
             <DialogTitle className={DIALOG_TITLE}>Run pipeline</DialogTitle>
             <DialogDescription className={DIALOG_LEAD}>
@@ -3012,10 +3017,12 @@ function PipelineDetailView({
   project,
   id,
   onBack,
+  onProject,
 }: {
   project: string;
   id: number;
   onBack: () => void;
+  onProject: () => void;
 }) {
   const rpc = useRpc<typeof gitlabRpcContract>();
   const bbNavigate = useBbNavigate();
@@ -3061,7 +3068,7 @@ function PipelineDetailView({
       <PageTopBar
         crumbs={[
           { label: "Pipelines", onClick: onBack },
-          { label: shortProject(project), title: project },
+          { label: shortProject(project), title: project, onClick: onProject },
           { label: `#${pipeline.id}` },
         ]}
         actions={
@@ -4250,31 +4257,41 @@ function Clamp({
 type Tone = "ok" | "bad" | "wait" | "neutral";
 
 /** What a merge request is waiting on, in the order a reviewer cares. */
+interface ReadinessCellModel {
+  tone: Tone;
+  label: string;
+  caption: string;
+  /** Set when this cell is a status pill (merged, passed, running). The fill matches that pill. */
+  color?: NotionColor;
+}
+
 interface Readiness {
-  pipeline: { tone: Tone; label: string; caption: string };
-  review: { tone: Tone; label: string; caption: string };
-  discussions: { tone: Tone; label: string; caption: string };
-  conflicts: { tone: Tone; label: string; caption: string };
+  pipeline: ReadinessCellModel;
+  review: ReadinessCellModel;
+  discussions: ReadinessCellModel;
+  conflicts: ReadinessCellModel;
   blockers: string[];
 }
 
 function readinessOf(mr: MergeRequestDetail): Readiness {
   const failedJobs = mr.jobs.filter((job) => job.status === "failure").length;
   const status = mr.pipeline?.status ?? "";
+  const pipelineColorOf = mr.pipeline === null ? undefined : pipelineColor(status);
   const pipeline: Readiness["pipeline"] =
     mr.pipeline === null
       ? { tone: "neutral", label: "None", caption: "Pipeline" }
       : status === "success"
-        ? { tone: "ok", label: "Passed", caption: `Pipeline · ${mr.jobs.length} jobs` }
+        ? { tone: "ok", label: "Passed", caption: `Pipeline · ${mr.jobs.length} jobs`, color: pipelineColorOf }
         : status === "failed"
           ? {
               tone: "bad",
               label: "Failed",
               caption: `Pipeline · ${failedJobs} of ${mr.jobs.length} jobs`,
+              color: pipelineColorOf,
             }
           : isTerminalPipelineStatus(status)
-            ? { tone: "neutral", label: status.replace(/_/g, " "), caption: "Pipeline" }
-            : { tone: "wait", label: "Running", caption: "Pipeline" };
+            ? { tone: "neutral", label: status.replace(/_/g, " "), caption: "Pipeline", color: pipelineColorOf }
+            : { tone: "wait", label: "Running", caption: "Pipeline", color: pipelineColorOf };
 
   // Review: the Approve button and 👍-style reactions count together, because
   // some teams approve with a reaction rather than the button.
@@ -4295,6 +4312,7 @@ function readinessOf(mr: MergeRequestDetail): Readiness {
           tone: "bad",
           label: "Changes requested",
           caption: `Review · 👎 ${verdict.rejectors.join(", ")}`,
+          color: "red",
         }
       : verdict.state === "approved"
         ? {
@@ -4303,12 +4321,16 @@ function readinessOf(mr: MergeRequestDetail): Readiness {
             caption: ruleOpen
               ? `Review · GitLab needs ${missing} more`
               : "Review",
+            color: ruleOpen ? "yellow" : "green",
           }
-        : {
-            tone: "wait",
-            label: "Not reviewed",
-            caption: waitingOn.length > 0 ? `Review · waiting for ${waitingOn}` : "Review",
-          };
+        : mr.state !== "opened"
+          ? { tone: "neutral", label: "Not reviewed", caption: "Review" }
+          : {
+              tone: "wait",
+              label: "Not reviewed",
+              caption: waitingOn.length > 0 ? `Review · waiting for ${waitingOn}` : "Review",
+              color: "yellow",
+            };
 
   const threads = mr.discussions.filter((entry) => entry.resolvable);
   const unresolved = threads.filter((entry) => !entry.resolved).length;
@@ -4316,14 +4338,16 @@ function readinessOf(mr: MergeRequestDetail): Readiness {
     threads.length === 0
       ? { tone: "neutral", label: "No threads", caption: "Discussions" }
       : unresolved === 0
-        ? { tone: "ok", label: "All resolved", caption: `Discussions · ${threads.length}` }
-        : { tone: "wait", label: `${unresolved} unresolved`, caption: "Discussions" };
+        ? { tone: "ok", label: "All resolved", caption: `Discussions · ${threads.length}`, color: "green" }
+        : mr.state !== "opened"
+          ? { tone: "neutral", label: `${unresolved} unresolved`, caption: "Discussions" }
+          : { tone: "wait", label: `${unresolved} unresolved`, caption: "Discussions", color: "yellow" };
 
   // "can_be_merged" is the older spelling of the same state.
   const mergeable = mr.mergeStatus === "mergeable" || mr.mergeStatus === "can_be_merged";
   const conflicts: Readiness["conflicts"] = mr.state !== "opened"
-    ? // Merged and closed requests have nothing left to wait on.
-      { tone: "neutral", label: mr.state, caption: "State" }
+    ? // The state pill's own color: merged purple, closed red, locked gray.
+      { tone: "neutral", label: stateLabel(mr.state), caption: "State", color: stateColor(mr.state) }
     : mr.hasConflicts
     ? { tone: "bad", label: "Conflicts", caption: "Merge" }
     : mergeable
@@ -4353,21 +4377,23 @@ function ReadinessCell({
   caption,
   label,
   onClick,
+  color,
 }: {
   tone: Tone;
   caption: string;
   label: string;
   onClick: () => void;
+  color?: NotionColor;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={cn(CARD, "flex min-w-0 flex-col gap-0.5 px-3 py-2.5 text-left transition-colors hover:bg-state-hover")}
+      className={cn(color !== undefined ? pillSurface(color) : readinessSurface(tone), "flex min-w-0 flex-col gap-0.5 px-3 py-2.5 text-left")}
     >
       <span className="truncate text-xs text-muted-foreground">{caption}</span>
       <span className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground">
-        <StatusIcon tone={tone} />
+        <StatusIcon tone={tone} className={color !== undefined ? pillIcon(color) : undefined} />
         <span className="truncate first-letter:uppercase">{label}</span>
       </span>
     </button>
@@ -4731,34 +4757,11 @@ function MergeDialog({
       .finally(() => setMerging(false));
   };
 
-  const checkbox = (
-    id: string,
-    checked: boolean,
-    onChange: (value: boolean) => void,
-    label: string,
-    hint?: string,
-  ) => (
-    <label key={id} className="flex cursor-pointer items-start gap-3 rounded-md px-3 py-2.5 text-sm transition-colors hover:bg-state-hover">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        className="mt-0.5 size-4 shrink-0 accent-blue-600"
-      />
-      <span className="flex flex-col">
-        <span className="text-foreground">{label}</span>
-        {hint !== undefined ? (
-          <span className="text-xs text-muted-foreground">{hint}</span>
-        ) : null}
-      </span>
-    </label>
-  );
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className={DIALOG_SHELL}>
         <DialogHeader className={DIALOG_HEAD}>
-          <span className={DIALOG_ICON} aria-hidden="true">🔀</span>
+          <DialogIcon tone={needsAcknowledgement ? "bad" : "info"}>🔀</DialogIcon>
           <div className="min-w-0">
             <DialogTitle className={DIALOG_TITLE}>Merge !{iid} into {mr.targetBranch}?</DialogTitle>
             <DialogDescription className={DIALOG_LEAD}>{mr.title}</DialogDescription>
@@ -4789,27 +4792,37 @@ function MergeDialog({
             </span>
           </div>
           <div className={DIALOG_LIST}>
-            {pipelineRunning
-              ? checkbox(
-                  "when",
-                  whenGreen,
-                  setWhenGreen,
-                  "Merge when the pipeline succeeds",
-                  "GitLab merges it for you once the running pipeline passes.",
-                )
-              : null}
-            {checkbox("squash", squash, setSquash, "Squash commits")}
-            {checkbox("remove", removeBranch, setRemoveBranch, "Delete the source branch")}
-            {needsAcknowledgement
-              ? checkbox("ack", acknowledged, setAcknowledged, "Merge anyway", "I know it is blocked and want to merge")
-              : null}
+            {pipelineRunning ? (
+              <DialogCheck
+                checked={whenGreen}
+                onChange={setWhenGreen}
+                label="Merge when the pipeline succeeds"
+                hint="GitLab merges it for you once the running pipeline passes."
+              />
+            ) : null}
+            <DialogCheck checked={squash} onChange={setSquash} label="Squash commits" />
+            <DialogCheck checked={removeBranch} onChange={setRemoveBranch} label="Delete the source branch" />
+            {needsAcknowledgement ? (
+              <DialogCheck
+                checked={acknowledged}
+                onChange={setAcknowledged}
+                label="Merge anyway"
+                hint="I know it is blocked and want to merge"
+              />
+            ) : null}
           </div>
         </div>
         <DialogFooter className={DIALOG_FOOTER}>
           <SecondaryButton onClick={() => onOpenChange(false)}>Cancel</SecondaryButton>
-          <PrimaryButton disabled={!canConfirm} onClick={confirm}>
-            {merging ? "Merging…" : whenGreen && pipelineRunning ? "Merge when green" : "Merge"}
-          </PrimaryButton>
+          {needsAcknowledgement ? (
+            <DangerButton disabled={!canConfirm} onClick={confirm}>
+              {merging ? "Merging…" : "Merge anyway"}
+            </DangerButton>
+          ) : (
+            <PrimaryButton disabled={!canConfirm} onClick={confirm}>
+              {merging ? "Merging…" : whenGreen && pipelineRunning ? "Merge when green" : "Merge"}
+            </PrimaryButton>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -4932,7 +4945,7 @@ function PromotionCell({ promo, onClick }: { promo: PromotionState; onClick: () 
       type="button"
       onClick={onClick}
       title={promo.error ?? undefined}
-      className={cn(CARD, "flex min-w-0 flex-col gap-0.5 px-3 py-2.5 text-left transition-colors hover:bg-state-hover")}
+      className={cn(readinessSurface(tone), "flex min-w-0 flex-col gap-0.5 px-3 py-2.5 text-left")}
     >
       <span className="truncate text-xs text-muted-foreground">Cherry-picked to {promo.target}</span>
       <span className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground">
@@ -5321,7 +5334,7 @@ function CommitsTab({
           }}
         >
           <DialogHeader className={DIALOG_HEAD}>
-            <span className={DIALOG_ICON} aria-hidden="true">🍒</span>
+            <DialogIcon>🍒</DialogIcon>
             <div className="min-w-0">
               <DialogTitle className={DIALOG_TITLE}>
                 Cherry-pick {confirm?.length ?? 0} commit{confirm?.length === 1 ? "" : "s"} to {promo.target}?
@@ -5386,11 +5399,14 @@ function ApproveButton({
   iid,
   mr,
   onChanged,
+  primary = false,
 }: {
   project: string;
   iid: number;
   mr: MergeRequestDetail;
   onChanged: () => void;
+  /** Blue when this MR is waiting on the viewer and they have not approved yet. */
+  primary?: boolean;
 }) {
   const rpc = useRpc<typeof gitlabRpcContract>();
   const viewer = useViewer();
@@ -5410,20 +5426,28 @@ function ApproveButton({
       .catch((err: unknown) => toast.error(errorText(err)))
       .finally(() => setBusy(false));
   };
+  const title = approved
+    ? "You approved this merge request. Click to take it back."
+    : `Approve the commit ${mr.headSha.slice(0, 8)} you are looking at`;
+  const mark = busy ? <Spinner /> : approved ? <span aria-hidden="true">↩</span> : <Icon path={ICONS.tick} size={15} strokeWidth={2} />;
+  if (primary && !approved) {
+    return (
+      <PrimaryButton disabled={busy} onClick={change} title={title}>
+        {mark}
+        Approve
+      </PrimaryButton>
+    );
+  }
   return (
-    <button
-      type="button"
+    <SecondaryButton
       disabled={busy}
       onClick={change}
-      title={approved ? "You approved this merge request. Click to take it back." : `Approve the commit ${mr.headSha.slice(0, 8)} you are looking at`}
-      className={cn(
-        "inline-flex h-7 items-center gap-1.5 rounded-md bg-background px-2.5 text-sm transition-colors hover:bg-state-hover disabled:opacity-50 shadow-[inset_0_0_0_1px_var(--border)]",
-        approved ? "text-muted-foreground hover:text-foreground" : "text-foreground",
-      )}
+      title={title}
+      className={approved ? "text-muted-foreground" : undefined}
     >
-      {busy ? <Spinner /> : approved ? <span aria-hidden="true">↩</span> : <Icon path={ICONS.tick} size={15} strokeWidth={2} />}
+      {mark}
       {approved ? "Unapprove" : "Approve"}
-    </button>
+    </SecondaryButton>
   );
 }
 
@@ -5433,11 +5457,14 @@ function MergeButton({
   readiness,
   onMerge,
   onShow,
+  demoted = false,
 }: {
   mr: MergeRequestDetail;
   readiness: Readiness;
   onMerge: () => void;
   onShow: (tab: MrTab) => void;
+  /** Approve already owns the blue slot. */
+  demoted?: boolean;
 }) {
   const allowance = mergeAllowance(mr);
   const reasons: Array<{ emoji: string; title: string; hint: string; tab: MrTab }> = [];
@@ -5445,20 +5472,23 @@ function MergeButton({
   if (readiness.conflicts.tone === "bad") reasons.push({ emoji: "⚠️", title: "Merge conflicts", hint: `Rebase onto ${mr.targetBranch}`, tab: "changes" });
   if (readiness.discussions.tone === "wait") reasons.push({ emoji: "💬", title: readiness.discussions.label, hint: "Reply to or resolve them", tab: "discussion" });
   const red = reasons.length > 0;
+  const label = red || readiness.blockers.length > 0 ? "Merge…" : "Merge";
+  const shared = {
+    disabled: !allowance.allowed,
+    title: allowance.allowed ? undefined : allowance.reason ?? undefined,
+    onClick: onMerge,
+  };
   return (
     <span className="group/merge relative inline-flex">
-      <button
-        type="button"
-        disabled={!allowance.allowed}
-        title={allowance.allowed ? undefined : allowance.reason ?? undefined}
-        onClick={onMerge}
-        className={cn(
-          "inline-flex h-7 items-center rounded-md px-2.5 text-sm font-medium text-white transition-colors disabled:opacity-40",
-          red ? "bg-[rgb(212,76,71)] hover:bg-[rgb(190,62,58)]" : "bg-blue-600 hover:bg-blue-700",
-        )}
-      >
-        {red || readiness.blockers.length > 0 ? "Merge…" : "Merge"}
-      </button>
+      {demoted && red ? (
+        <DangerButton quiet {...shared}>{label}</DangerButton>
+      ) : demoted ? (
+        <SecondaryButton {...shared}>{label}</SecondaryButton>
+      ) : red ? (
+        <DangerButton {...shared}>{label}</DangerButton>
+      ) : (
+        <PrimaryButton {...shared}>{label}</PrimaryButton>
+      )}
       {red ? (
         <div
           role="tooltip"
@@ -5490,12 +5520,14 @@ function MergeRequestDetailView({
   project,
   iid,
   onBack,
+  onProject,
   backLabel = "Merge requests",
   compact = false,
 }: {
   project: string;
   iid: number;
   onBack?: () => void;
+  onProject?: () => void;
   backLabel?: string;
   compact?: boolean;
 }) {
@@ -5672,6 +5704,25 @@ function MergeRequestDetailView({
   const mrLinks = links[linkKey("mr", project, iid)];
   const mr: MergeRequestDetail = { ...mrState, jobs: jobsState ?? [] };
   const readiness = readinessOf(mr);
+  const approveFirst =
+    viewerName !== null &&
+    awaitsViewer(
+      {
+        kind: "mr",
+        project,
+        iid,
+        title: mr.title,
+        state: mr.state,
+        draft: mr.draft,
+        author: mr.author,
+        labels: mr.labels,
+        assignees: mr.assignees,
+        reviewers: mr.reviewers,
+      },
+      viewerName,
+      { assigneesReview: uiSettings.assigneesReview },
+    ) &&
+    !mr.approvedBy.some((name) => name.toLowerCase() === viewerName.toLowerCase());
   const failedJobs = mr.jobs.filter((job) => job.status === "failure");
   const unresolved = mr.discussions.filter((entry) => entry.resolvable && !entry.resolved);
   const pipelineId = mr.pipeline?.id ?? 0;
@@ -5729,7 +5780,9 @@ function MergeRequestDetailView({
       <PageTopBar
         crumbs={[
           ...(onBack !== undefined ? [{ label: backLabel, onClick: onBack }] : []),
-          ...(compact ? [] : [{ label: shortProject(project), title: project }]),
+          ...(compact || onProject === undefined
+            ? []
+            : [{ label: shortProject(project), title: project, onClick: onProject }]),
           { label: `!${iid}` },
         ]}
         actions={
@@ -5804,7 +5857,7 @@ function MergeRequestDetailView({
             </GhostButton>
           ) : null}
           {mr.state === "opened" ? (
-            <ApproveButton project={project} iid={iid} mr={mr} onChanged={load} />
+            <ApproveButton project={project} iid={iid} mr={mr} onChanged={load} primary={approveFirst} />
           ) : null}
           {mr.state === "opened" ? (
             mr.mergeScheduled ? (
@@ -5815,6 +5868,7 @@ function MergeRequestDetailView({
               uiSettings.allowMerge ? <MergeButton
                 mr={mr}
                 readiness={readiness}
+                demoted={approveFirst}
                 onMerge={() => setMergeOpen(true)}
                 onShow={setTab}
               /> : null
@@ -6357,6 +6411,10 @@ function GitlabRoutedBody({
         project={route.project}
         iid={route.iid}
         onBack={() => navigate({ view: "issues" })}
+        onProject={() => {
+          onQuery(withQualifier(withoutQualifiers(query, (key) => key === "project"), "project", route.project));
+          navigate({ view: "issues" });
+        }}
       />
     );
   }
@@ -6366,6 +6424,10 @@ function GitlabRoutedBody({
         project={route.project}
         iid={route.iid}
         onBack={() => navigate({ view: "merge_requests" })}
+        onProject={() => {
+          onQuery(withQualifier(withoutQualifiers(query, (key) => key === "project"), "project", route.project));
+          navigate({ view: "merge_requests" });
+        }}
       />
     );
   }
@@ -6375,6 +6437,10 @@ function GitlabRoutedBody({
         project={route.project}
         id={route.id}
         onBack={() => navigate({ view: "pipelines" })}
+        onProject={() => {
+          stickyStore.set("pipelines:project", route.project);
+          navigate({ view: "pipelines" });
+        }}
       />
     );
   }

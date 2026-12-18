@@ -31,7 +31,7 @@ Chart axis labels in the heatmap (10px) are the only exception.
 | Token | Value | Use |
 | --- | --- | --- |
 | Page | `bg-background` | the page itself, inputs and secondary buttons |
-| Card (`CARD`) | `bg-foreground/[0.045]` + inset 1px `var(--border)` | cards, callouts, thread cards, status cells, stat tiles |
+| Card (`CARD`) | `bg-foreground/[0.045]` + inset 1px `var(--border)` | cards, callouts, thread cards, ok/neutral status cells, stat tiles |
 | Active / counter | `bg-foreground/[0.07]` | active pill tab, counters, code chips |
 | Hover | `hover:bg-state-hover` | every clickable row and ghost control |
 | Rule | `border-border/70` | the one divider: table rows, tab underline, card sections |
@@ -62,22 +62,23 @@ callouts with `tone`, counters with `tone`.
 
 | Need | Use | Notes |
 | --- | --- | --- |
-| Main action | `PrimaryButton` | one per toolbar or action row |
-| Second action, Cancel, Approve, Retry | `SecondaryButton` | dialog Cancel is always secondary |
+| Main action | `PrimaryButton` | one per toolbar or action row. On an MR that is waiting on you and you have not approved, that button is Approve; otherwise it is Merge |
+| Merge GitLab will refuse | `DangerButton` | solid red when Merge is the primary; `quiet` (red outline) when Approve already took the blue slot. The dialog's blocked confirm is solid and reads "Merge anyway" |
+| Second action, Cancel, Approve, Retry | `SecondaryButton` | dialog Cancel is always secondary. Approve is secondary once you have approved, or when the MR is not waiting on you |
 | Quiet action, top-bar links | `GhostButton` | the page top bar holds only ghost buttons |
 | Clear all filters | `ResetButton` | red, render it only while a filter is on |
 | Switch section (Issues / MRs / Pipelines / Branches) | `ViewTab` | level 1, pill |
-| Views inside a section, page tabs | `UnderlineTabs` + `UnderlineTab` | level 2: All/Mine, MR tabs, branch quick filters |
+| Views inside a section, page tabs | `UnderlineTabs` + `UnderlineTab` | level 2: All/Mine, MR tabs, branch quick filters. The active tab's bar is blue; `ViewTab` pills stay gray |
 | Week / Month / Year | `SegmentedControl` | |
 | A filter | `FilterPill` | pass `icon`; pass `onRemove` so an active pill shows × on the left on hover |
 | List search | `SearchField` | always visible, at the right of the toolbar |
 | A count | `Counter` | `tone="bad"` for problems, `"info"` for new items |
 | A state | `StatusIcon` | ok / bad / wait / neutral; never ✓ ✕ ● text glyphs |
 | Select value, label, reason | `Tag` | 12px, 4px radius |
-| Status in a table | `StatusPill quiet` for the expected state, a coloured `Tag` for a problem | |
+| Status in a table | `StatusPill`, always filled. Open is blue, Draft gray, Merged purple, a passed pipeline green | |
 | A note, warning, error | `Callout` | `tone`, optional `details` (raw output, folded) and `action` |
 | An API error | `ErrorCallout` (app.tsx) | shows "Can't reach <host>" for network errors, raw text under Details |
-| Dialog | `DIALOG_*` constants + `DialogCallout` | |
+| Dialog | `DIALOG_*` constants + `DialogIcon`, `DialogCheck`, `DialogCallout` | icon tone matches the confirm (blue, or red when the merge needs acknowledgement). A checkbox lines up with the first line of its label; the hint sits under the words |
 | Card surface | `CARD` | do not hand-roll a tint or border |
 
 ## Screen rules
@@ -85,12 +86,16 @@ callouts with `tone`, counters with `tone`.
 **Lists (Issues, Merge requests, Pipelines, Branches).** Title "GitLab" →
 row of `ViewTab`s with `SearchField` and at most one `PrimaryButton` on the
 right → `UnderlineTabs` for views → filter row (`FilterPill`s, "+ Filter",
-`ResetButton`) → table with 36px rows.
+`ResetButton`) → table with 36px rows. An open merge request waiting on you
+(you review someone else's, or you are the assignee when that setting is on)
+gets a 3px blue bar on the left of the name cell. Your own requests do not.
 
 **Object pages (MR, issue, pipeline, new issue).** Top bar with breadcrumbs and
-ghost buttons only → 32px title → one meta line (state, author, branches or
+ghost buttons only. Every crumb except the page itself is a link: the section
+goes back to its list, the project opens that list filtered to the project. The
+current page is plain text. Then a 32px title → one meta line (state, author, branches or
 ref, time) → summary (status cells for an MR, properties for an issue) →
-action row (status text on the left, actions on the right, primary last) →
+action row (status text on the left, actions on the right). Approve stays left of Merge. One of them is blue: Approve, when the request is waiting on you and you have not approved; otherwise Merge (solid red `Merge…` when the pipeline failed, there are conflicts, or threads are still open). A status cell uses the same fill as the pill for that status (merged purple, closed red, pipeline passed green, running blue, pending yellow). A cell with nothing to report stays paper. A live wait that has no pill of its own is the amber wash, and it drops once the request is merged or closed. Then
 `UnderlineTabs` → content, with a 240px rail on MR.
 
 **Threads and comments.** One `CARD` per thread. Header with caret, place,
