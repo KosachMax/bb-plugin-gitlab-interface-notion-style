@@ -45,9 +45,9 @@ export {
 /** Pages of 100 read for members and labels: 2,000 people is the ceiling. */
 const MAX_LIST_PAGES = 20;
 const SYNC_INTERVAL_MS = 5 * 60_000;
-const ISSUE_PAGE = 100;
+/** Open issues/MRs are paged until short; closed/merged stay one recent page. */
+const OPEN_PAGE = 100;
 const CLOSED_ISSUE_PAGE = 50;
-const MR_PAGE = 50;
 const CLOSED_MR_PAGE = 30;
 /** One page of per-file diffs; a bigger merge request reports truncation. */
 const DIFF_PAGE = 100;
@@ -1604,6 +1604,10 @@ export function toItems(
  * Open items plus a page of recently-closed (and merged) ones, so the Closed
  * filter has something to show without a live glab call per view. A project
  * with issues disabled still contributes its merge requests.
+ *
+ * Open lists are paged: a project with >50 open MRs used to keep merged ones
+ * as "opened" forever once they fell off the first page of the open query
+ * (and the sync service dying on a transient auth blip froze the cache).
  */
 export async function fetchProjectItems(
   api: GitlabApi,
@@ -1622,15 +1626,26 @@ export async function fetchProjectItems(
       throw error;
     }
   };
+  /** Every open row, page by page. Closed/merged stay a single recent page. */
+  const allOpen = async (kind: "issues" | "merge_requests"): Promise<unknown[]> => {
+    const rows: unknown[] = [];
+    for (let page = 1; page <= MAX_LIST_PAGES; page += 1) {
+      const batch = await tolerant(
+        `${base}/${kind}?state=opened&per_page=${OPEN_PAGE}&page=${page}&${order}`,
+      );
+      const list = Array.isArray(batch) ? batch : [];
+      rows.push(...list);
+      if (list.length < OPEN_PAGE) break;
+    }
+    return rows;
+  };
   const [openIssues, closedIssues, openMrs, closedMrs, mergedMrs] =
     await Promise.all([
-      tolerant(`${base}/issues?state=opened&per_page=${ISSUE_PAGE}&${order}`),
+      allOpen("issues"),
       tolerant(
         `${base}/issues?state=closed&per_page=${CLOSED_ISSUE_PAGE}&${order}`,
       ),
-      tolerant(
-        `${base}/merge_requests?state=opened&per_page=${MR_PAGE}&${order}`,
-      ),
+      allOpen("merge_requests"),
       tolerant(
         `${base}/merge_requests?state=closed&per_page=${CLOSED_MR_PAGE}&${order}`,
       ),
@@ -2182,16 +2197,30 @@ export default async function plugin(bb: BbPluginApi) {
     return { projects: projects.length, items: total };
   }
 
-  // Initial sync + 5-minute refresh loop. NeedsConfigurationError from a
-  // missing/unauthenticated glab flips the plugin to needs-configuration
-  // instead of crash-looping. The abort check after each sync is load-bearing:
-  // an abort that lands mid-sync would otherwise register its listener on an
-  // already-aborted signal, which never fires, and the reload would wait out
-  // the full interval and report the plugin degraded.
+  // Initial sync + 5-minute refresh loop. A transient glab/auth failure used
+  // to throw NeedsConfigurationError out of the service and kill the loop for
+  // the rest of the process lifetime — the SQLite cache then froze, so merged
+  // MRs kept showing as opened until a manual reload. Catch, surface, retry.
+  // The abort check after each attempt is load-bearing: an abort that lands
+  // mid-sync would otherwise register its listener on an already-aborted
+  // signal, which never fires, and the reload would wait out the full
+  // interval and report the plugin degraded.
   bb.background.service("sync", {
     async start(signal) {
       while (!signal.aborted) {
-        await syncAll();
+        try {
+          await syncAll();
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          if (
+            error instanceof Error &&
+            error.name === "NeedsConfigurationError"
+          ) {
+            bb.status.needsConfiguration(message);
+          }
+          bb.log.warn(`sync failed: ${message}`);
+        }
         if (signal.aborted) break;
         const sleep = Promise.withResolvers<void>();
         const timer = setTimeout(sleep.resolve, SYNC_INTERVAL_MS);

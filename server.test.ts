@@ -475,7 +475,7 @@ describe("GitLab payload parsing", () => {
       if (endpoint.includes("/issues?")) {
         throw new Error("glab api failed: 404 Not found (HTTP 404)");
       }
-      if (endpoint.includes("state=opened")) {
+      if (endpoint.includes("/merge_requests?") && endpoint.includes("state=opened")) {
         return [
           {
             iid: 12,
@@ -514,6 +514,39 @@ describe("GitLab payload parsing", () => {
         updatedAt: "2026-08-14T12:29:03.902Z",
       },
     ]);
+  });
+
+  it("pages through every open merge request, not just the first 50", async () => {
+    const endpoints: string[] = [];
+    const pageOf = (page: number, count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        iid: page * 100 + i,
+        title: `MR ${page}-${i}`,
+        state: "opened",
+        author: { username: "mensahs" },
+        web_url: `https://gitlab.com/g/a/-/merge_requests/${page * 100 + i}`,
+        updated_at: "2026-08-14T12:29:03.902Z",
+      }));
+    const items = await fetchProjectItems(async (_project, endpoint) => {
+      endpoints.push(endpoint);
+      if (endpoint.includes("/issues?")) return [];
+      if (endpoint.includes("state=closed") || endpoint.includes("state=merged")) {
+        return [];
+      }
+      if (endpoint.includes("page=1&")) return pageOf(1, 100);
+      if (endpoint.includes("page=2&")) return pageOf(2, 8);
+      return [];
+    }, "gitlab.com/g/a");
+
+    expect(
+      endpoints.filter((endpoint) =>
+        endpoint.includes("/merge_requests?") && endpoint.includes("state=opened"),
+      ),
+    ).toEqual([
+      expect.stringContaining("page=1&"),
+      expect.stringContaining("page=2&"),
+    ]);
+    expect(items.filter((item) => item.kind === "mr")).toHaveLength(108);
   });
 
   it("lets a genuine failure abort the sync instead of caching an empty project", async () => {
